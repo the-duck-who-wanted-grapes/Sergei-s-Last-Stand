@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sergei's Last Stand</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #111; font-family: 'Inter', sans-serif; }
+        #game-canvas { display: block; width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        
+        /* Custom UI Styles */
+        .glass-panel { background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+        .btn-primary { background: linear-gradient(135deg, #3b82f6, #2563eb); color: white; transition: all 0.2s; }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4); }
+        
+        /* HUD Styles */
+        .hud-bar-container { background: rgba(0,0,0,0.5); border: 2px solid #333; border-radius: 8px; overflow: hidden; }
+        .health-bar { height: 100%; background: #ef4444; width: 100%; transition: width 0.2s; }
+        .skill-slot { width: 50px; height: 50px; background: rgba(0,0,0,0.6); border: 2px solid #444; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; position: relative; }
+        .cooldown-overlay { position: absolute; bottom: 0; left: 0; width: 100%; background: rgba(0,0,0,0.7); height: 0%; transition: height 0.1s linear; }
+    </style>
+</head>
+<body>
+
+    <!-- 3D Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- UI Layer -->
+    <div id="ui-layer" class="flex items-center justify-center text-white">
+        
+        <!-- Server Status -->
+        <div id="server-status" class="absolute top-4 left-4 glass-panel px-3 py-1 rounded-full flex items-center gap-2 text-xs font-bold text-gray-300 z-50 transition-colors duration-500">
+            <div class="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]" id="server-indicator"></div>
+            <span id="server-text">Connecting to Cloud...</span>
+        </div>
+
+        <!-- Main Menu -->
+        <div id="main-menu" class="glass-panel p-8 rounded-2xl shadow-2xl interactive w-96 flex flex-col gap-6 transform transition-all">
+            <div class="text-center">
+                <h1 class="text-3xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500 uppercase">Sergei's</h1>
+                <h2 class="text-2xl font-bold text-gray-200 uppercase tracking-widest mt-1">Last Stand</h2>
+            </div>
+            
+            <div class="flex flex-col gap-2">
+                <label class="text-sm text-gray-400 font-medium">Player Name</label>
+                <input type="text" id="player-name" placeholder="Enter your name..." class="w-full bg-gray-800 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500" maxlength="15">
+            </div>
+
+            <div class="flex flex-col gap-2 mt-2">
+                <label class="text-sm text-gray-400 font-medium">Lobby Code (Leave blank to create)</label>
+                <input type="text" id="lobby-code-input" placeholder="e.g. ABCD" class="w-full bg-gray-800 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500 uppercase" maxlength="6">
+            </div>
+
+            <div class="flex flex-col gap-3 mt-4">
+                <button id="btn-play" class="btn-primary rounded-lg py-3 font-bold uppercase tracking-wide">Play Game</button>
+                <div class="grid grid-cols-2 gap-3">
+                    <button id="btn-settings" class="bg-gray-700 hover:bg-gray-600 rounded-lg py-2 font-semibold text-sm transition-colors">Settings</button>
+                    <button id="btn-newtab" class="bg-gray-700 hover:bg-gray-600 rounded-lg py-2 font-semibold text-sm transition-colors" onclick="openGameInNewTab()">New Tab</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Lobby Screen -->
+        <div id="lobby-screen" class="glass-panel p-8 rounded-2xl shadow-2xl interactive w-[32rem] hidden flex-col gap-6">
+            <h2 class="text-2xl font-bold text-center border-b border-gray-700 pb-4 flex justify-between items-center">
+                <span>Lobby</span>
+                <span class="text-sm bg-gray-800 px-3 py-1 rounded text-blue-400 font-mono border border-blue-500/30" id="display-lobby-code">CODE: ----</span>
+            </h2>
+            
+            <div class="flex justify-between items-center bg-gray-800/50 p-4 rounded-lg border border-gray-700">
+                <span class="text-gray-300">Status:</span>
+                <span id="lobby-status" class="font-bold text-yellow-400">Waiting for players...</span>
+            </div>
+
+            <div class="flex-1 min-h-[200px] max-h-[300px] overflow-y-auto bg-gray-900/80 rounded-lg p-4 border border-gray-700">
+                <h3 class="text-sm text-gray-400 mb-3 uppercase tracking-wider">Players Online (<span id="player-count">1</span>)</h3>
+                <ul id="player-list" class="flex flex-col gap-2">
+                    <!-- Players injected here -->
+                </ul>
+            </div>
+        </div>
+
+        <!-- In-Game HUD -->
+        <div id="game-hud" class="hidden absolute w-full h-full p-6 flex flex-col justify-between pointer-events-none">
+            
+            <!-- Top Bar: Match Info -->
+            <div class="flex justify-between items-start">
+                <div class="bg-gray-900/80 px-4 py-2 rounded-lg border border-gray-700">
+                    <span class="font-bold text-xl text-blue-400" id="hud-role">HERO</span>
+                </div>
+                <div class="bg-gray-900/80 px-6 py-3 rounded-xl border border-gray-700 flex flex-col items-center">
+                    <span class="text-xs text-gray-400 uppercase tracking-widest">Time Remaining</span>
+                    <span class="font-mono text-2xl font-bold" id="match-timer">05:00</span>
+                </div>
+                <div class="w-32"></div> <!-- Spacer for balance -->
+            </div>
+
+            <!-- Bottom Bar: Stats & Skills -->
+            <div class="flex flex-col items-center gap-4 mb-4">
+                
+                <!-- Health Bar -->
+                <div class="w-96 flex flex-col gap-1">
+                    <div class="flex justify-between text-xs font-bold text-gray-300 px-1">
+                        <span>HP</span>
+                        <span id="hp-text">100 / 100</span>
+                    </div>
+                    <div class="hud-bar-container h-6 w-full">
+                        <div id="hp-bar" class="health-bar"></div>
+                    </div>
+                </div>
+
+                <!-- Skills -->
+                <div class="flex gap-4">
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="skill-slot"><span class="z-10">M1</span><div class="cooldown-overlay" id="cd-m1"></div></div>
+                        <span class="text-[10px] text-gray-400">Punch</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="skill-slot"><span class="z-10">Q</span><div class="cooldown-overlay" id="cd-q"></div></div>
+                        <span class="text-[10px] text-gray-400">Dash</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="skill-slot"><span class="z-10">1</span><div class="cooldown-overlay" id="cd-1"></div></div>
+                        <span class="text-[10px] text-gray-400">Skill 1</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="skill-slot"><span class="z-10">2</span><div class="cooldown-overlay" id="cd-2"></div></div>
+                        <span class="text-[10px] text-gray-400">Skill 2</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1">
+                        <div class="skill-slot"><span class="z-10">3</span><div class="cooldown-overlay" id="cd-3"></div></div>
+                        <span class="text-[10px] text-gray-400">Skill 3</span>
+                    </div>
+                    <div class="flex flex-col items-center gap-1 hidden" id="skill-4-container">
+                        <div class="skill-slot border-yellow-500"><span class="z-10 text-yellow-400">4</span><div class="cooldown-overlay" id="cd-4"></div></div>
+                        <span class="text-[10px] text-yellow-500">Ultimate</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Application Logic -->
+    <script type="module">
+        // Firebase Setup & Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, getDocs, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import * as THREE from 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.module.js';
+
+        // --- NEW TAB KEY TRANSFER LOGIC ---
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlAppId = urlParams.get('appId');
+        const urlFbConfig = urlParams.get('fbConf');
+        const urlFbToken = urlParams.get('fbTok');
+
+        // Clean the URL so keys aren't visible in the address bar
+        if (urlAppId) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+
+        // Environment Variables (Prefers URL passed keys for New Tabs, then injected globals)
+        const appId = urlAppId || (typeof __app_id !== 'undefined' ? __app_id : 'sergeis-last-stand-proto');
+        const activeAuthToken = urlFbToken || (typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : undefined);
+        
+        // --- GOOGLE SITES / EXTERNAL EXPORT FIX ---
+        // If you are exporting this raw code into Google Sites (using Embed Code), 
+        // the built-in cloud server variables from this chat will not exist. 
+        // To make multiplayer work externally, replace these placeholders with your own free Firebase Project config.
+        const externalFirebaseConfig = {
+            apiKey: "YOUR_API_KEY_HERE",
+            authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+            projectId: "YOUR_PROJECT_ID",
+            storageBucket: "YOUR_PROJECT_ID.appspot.com",
+            messagingSenderId: "YOUR_SENDER_ID",
+            appId: "YOUR_APP_ID"
+        };
+        
+        const firebaseConfigStr = urlFbConfig || (typeof __firebase_config !== 'undefined' ? __firebase_config : JSON.stringify(externalFirebaseConfig));
+        
+        let app, auth, db;
+        let userId = null;
+        let isOnline = false;
+
+        // Dynamic Firebase Paths based on Lobby Code
+        let lobbyCode = "";
+        let playersCollPath = "";
+        let gameStateDocPath = "";
+
+        // Game State Variables
+        let playerName = "Player" + Math.floor(Math.random() * 1000);
+        let myRole = "hero"; // 'hero' or 'juggernaut'
+        let myCharacterClass = ""; // Stores the specific randomly assigned character
+        const heroClasses = ['Purple Lightning', 'Roaring Dolphin', 'Power Lifter', 'Crazy Cajun', 'Untouchable', 'Saturn Stretcher', 'Edgy Maverick'];
+        
+        let remotePlayers = {}; // Store remote player meshes and data
+        let playersData = {}; // Store all player data from cloud buffer
+        let gameState = { status: 'lobby', countdown: 30, startTime: 0 };
+        let lobbyTimerInterval = null;
+        let isGameStarted = false;
+        let isOfflineTestMode = false;
+        
+        // Three.js Variables
+        let scene, camera, renderer;
+        let localPlayerGroup;
+        let keys = {};
+        const playerSpeed = 15;
+        const dashSpeed = 50;
+        let velocity = new THREE.Vector3();
+        let dashVelocity = new THREE.Vector3();
+        let isDashing = false;
+        let clock = new THREE.Clock();
+        
+        // Action & Cooldown State System
+        let currentAction = null;
+        let actionTimer = 0;
+        let cooldowns = { m1: 0, q: 0, '1': 0, '2': 0, '3': 0, '4': 0 };
+
+        // Initialize Firebase
+        async function initFirebase() {
+            try {
+                const config = JSON.parse(firebaseConfigStr);
+                
+                // Prevent crash if exporting to Google Sites without filling in the keys
+                if(config.apiKey === "YOUR_API_KEY_HERE") {
+                    console.warn("Using placeholder Firebase keys. Multiplayer will be offline until you add your own external keys.");
+                    document.getElementById('server-text').innerText = 'Offline (Missing Keys)';
+                    document.getElementById('server-indicator').classList.replace('bg-red-500', 'bg-yellow-500');
+                    isOfflineTestMode = true;
+                    return;
+                }
+
+                if(Object.keys(config).length > 0) {
+                    app = initializeApp(config);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
+
+                    // Authentication
+                    if (activeAuthToken) {
+                        await signInWithCustomToken(auth, activeAuthToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+
+                    userId = auth.currentUser?.uid;
+                    if(userId) {
+                        isOnline = true;
+                        document.getElementById('server-indicator').classList.replace('bg-red-500', 'bg-green-400');
+                        document.getElementById('server-indicator').classList.replace('shadow-[0_0_8px_rgba(239,68,68,0.8)]', 'shadow-[0_0_8px_rgba(74,222,128,0.8)]');
+                        document.getElementById('server-text').innerText = 'Cloud Server Connected';
+                        // Listeners are now setup AFTER joining a specific lobby
+                    }
+                } else {
+                    console.warn("No Firebase config found. Running in offline mode.");
+                    isOfflineTestMode = true;
+                }
+            } catch (error) {
+                console.error("Firebase Init Error:", error);
+                isOfflineTestMode = true;
+            }
+        }
+
+        function setupFirebaseListeners() {
+            if(!db || !userId || !playersCollPath) return;
+
+            // Listen to all players
+            onSnapshot(collection(db, playersCollPath), (snapshot) => {
+                snapshot.docChanges().forEach((change) => {
+                    const data = change.doc.data();
+                    const id = change.doc.id;
+
+                    if (change.type === "added" || change.type === "modified") {
+                        playersData[id] = data;
+                        if (id !== userId) {
+                            if (isGameStarted) updateRemotePlayer(id, data);
+                            updateLobbyUI(id, data, change.type, Object.keys(playersData).length);
+                        }
+                    }
+                    if (change.type === "removed") {
+                        delete playersData[id];
+                        if (id !== userId) {
+                            removeRemotePlayer(id);
+                            updateLobbyUI(id, null, change.type, Object.keys(playersData).length);
+                        }
+                    }
+                });
+
+                checkLobbyCountdown(Object.keys(playersData).length);
+            }, (error) => {
+                console.error("Player sync error:", error);
+            });
+
+            // Listen to Game State (simplified)
+            onSnapshot(doc(db, gameStateDocPath), (docSnap) => {
+                if(docSnap.exists()) {
+                    gameState = docSnap.data();
+                    // handleGameStateChange(); // Function to be implemented later for state logic
+                }
+            }, (err) => console.log("State err:", err));
+        }
+
+        async function joinLobby() {
+            if(isOfflineTestMode) {
+                // FAKE JOIN FOR OFFLINE MODE
+                myRole = 'hero';
+                document.getElementById('hud-role').innerText = myRole.toUpperCase();
+                
+                // Simulate a second player joining so the countdown starts
+                setTimeout(() => {
+                    updateLobbyUI("fake-player-1", {name: "Test Dummy"}, "added", 2);
+                    checkLobbyCountdown(2);
+                }, 2000);
+                return;
+            }
+
+            if(!isOnline) return;
+            try {
+                // Check current lobby population and juggernaut status
+                const snap = await getDocs(collection(db, playersCollPath));
+                let hasJuggernaut = false;
+                let pCount = 0;
+                
+                snap.forEach(doc => {
+                    pCount++;
+                    if(doc.data().role === 'juggernaut') hasJuggernaut = true;
+                });
+                
+                if (pCount >= 8) {
+                    console.warn("Lobby is full (Max 8 players).");
+                    return;
+                }
+                
+                // Assign Juggernaut if none exists, else Hero
+                myRole = hasJuggernaut ? 'hero' : 'juggernaut';
+                
+                // Assign specific character class
+                if (myRole === 'juggernaut') {
+                    myCharacterClass = 'Hromobii';
+                } else {
+                    myCharacterClass = heroClasses[Math.floor(Math.random() * heroClasses.length)];
+                }
+                
+                // Update HUD role visually with character name
+                document.getElementById('hud-role').innerText = myCharacterClass.toUpperCase();
+                if(myRole === 'juggernaut') {
+                    document.getElementById('skill-4-container').classList.remove('hidden');
+                }
+
+                await setDoc(doc(db, playersCollPath, userId), {
+                    name: playerName,
+                    status: 'lobby',
+                    x: 0, y: 5, z: 0,
+                    rotY: 0,
+                    hp: 100,
+                    maxHp: 100,
+                    role: myRole,
+                    characterClass: myCharacterClass,
+                    lastUpdate: serverTimestamp()
+                });
+            } catch(e) { console.error("Join err", e); }
+        }
+
+        async function syncLocalPlayer() {
+            if(!isOnline || !localPlayerGroup || !userId) return;
+            try {
+                await setDoc(doc(db, playersCollPath, userId), {
+                    x: localPlayerGroup.position.x,
+                    y: localPlayerGroup.position.y,
+                    z: localPlayerGroup.position.z,
+                    rotY: localPlayerGroup.rotation.y,
+                    // in a full version, sync HP, actions, etc. here
+                }, { merge: true });
+            } catch(e) {}
+        }
+
+
+        // --- UI Interactions ---
+        window.openGameInNewTab = function() {
+            const newUrl = new URL(window.location.href.split('?')[0]);
+            if (typeof __app_id !== 'undefined') newUrl.searchParams.set('appId', __app_id);
+            if (typeof __firebase_config !== 'undefined') newUrl.searchParams.set('fbConf', __firebase_config);
+            if (typeof __initial_auth_token !== 'undefined') newUrl.searchParams.set('fbTok', __initial_auth_token);
+            window.open(newUrl.toString(), '_blank');
+        };
+
+        document.getElementById('btn-play').addEventListener('click', () => {
+            const nameInput = document.getElementById('player-name').value;
+            if(nameInput) playerName = nameInput;
+            
+            // Handle Lobby Code logic
+            const codeInput = document.getElementById('lobby-code-input').value.trim().toUpperCase();
+            lobbyCode = codeInput || Math.random().toString(36).substring(2, 6).toUpperCase();
+            
+            // Set dynamic paths based on the code to isolate players
+            playersCollPath = `artifacts/${appId}/public/data/lobby_${lobbyCode}`;
+            gameStateDocPath = `artifacts/${appId}/public/data/lobbystates/${lobbyCode}`;
+
+            // Update UI
+            document.getElementById('display-lobby-code').innerText = `CODE: ${lobbyCode}`;
+            
+            document.getElementById('main-menu').classList.add('hidden');
+            document.getElementById('lobby-screen').classList.remove('hidden');
+            document.getElementById('lobby-screen').classList.add('flex');
+            
+            // Setup DB connection for this specific lobby
+            setupFirebaseListeners();
+            joinLobby();
+
+            // Add local player to the visual list count temporarily 
+            const list = document.getElementById('player-list');
+            let item = document.createElement('li');
+            item.id = `lobby-player-local`;
+            item.className = 'bg-gray-800 p-2 rounded flex justify-between items-center border border-green-500/50';
+            item.innerHTML = `<span class="font-bold text-green-400">${playerName} (You)</span> <span class="text-xs bg-gray-700 px-2 py-1 rounded">Ready</span>`;
+            list.appendChild(item);
+        });
+
+        function updateLobbyUI(id, data, type, totalCount) {
+            const list = document.getElementById('player-list');
+            let item = document.getElementById(`lobby-player-${id}`);
+            
+            if (type === 'removed' && item) {
+                list.removeChild(item);
+            } else if(!item && type !== 'removed') {
+                item = document.createElement('li');
+                item.id = `lobby-player-${id}`;
+                item.className = 'bg-gray-800 p-2 rounded flex justify-between items-center';
+                item.innerHTML = `<span class="font-bold text-blue-300">${data.name || 'Unknown'}</span> <span class="text-xs bg-gray-700 px-2 py-1 rounded">Ready</span>`;
+                list.appendChild(item);
+            }
+            
+            document.getElementById('player-count').innerText = totalCount || (list.children.length + 1);
+        }
+
+        function checkLobbyCountdown(totalPlayers) {
+            if (isGameStarted) return;
+            
+            const statusEl = document.getElementById('lobby-status');
+            
+            if (totalPlayers >= 2 && !lobbyTimerInterval) {
+                gameState.countdown = 30;
+                statusEl.classList.add('text-green-400');
+                statusEl.classList.remove('text-yellow-400');
+                
+                lobbyTimerInterval = setInterval(() => {
+                    gameState.countdown--;
+                    statusEl.innerText = `Match starts in ${gameState.countdown}s...`;
+                    if (gameState.countdown <= 0) {
+                        clearInterval(lobbyTimerInterval);
+                        startGame();
+                    }
+                }, 1000);
+            } else if (totalPlayers < 2 && lobbyTimerInterval) {
+                clearInterval(lobbyTimerInterval);
+                lobbyTimerInterval = null;
+                statusEl.classList.remove('text-green-400');
+                statusEl.classList.add('text-yellow-400');
+                statusEl.innerText = "Waiting for players...";
+            } else if (totalPlayers < 2) {
+                statusEl.innerText = "Waiting for players...";
+            }
+        }
+
+        function startGame() {
+            isGameStarted = true;
+            document.getElementById('lobby-screen').classList.add('hidden');
+            document.getElementById('game-hud').classList.remove('hidden');
+            
+            initThreeJS();
+            
+            // Pointer lock for camera control
+            document.getElementById('game-canvas').addEventListener('click', () => {
+                if (document.pointerLockElement !== document.body) {
+                    document.body.requestPointerLock();
+                }
+            });
+        }
+
+
+        // --- Three.js Setup & Game Logic ---
+        function initThreeJS() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x87CEEB); // Sky blue
+            scene.fog = new THREE.Fog(0x87CEEB, 50, 300);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('game-canvas'), antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(50, 100, 50);
+            dirLight.castShadow = true;
+            dirLight.shadow.camera.top = 100;
+            dirLight.shadow.camera.bottom = -100;
+            dirLight.shadow.camera.left = -100;
+            dirLight.shadow.camera.right = 100;
+            scene.add(dirLight);
+
+            // Environment: School Gym
+            buildGym();
+
+            // Local Player
+            localPlayerGroup = createCharacter(myRole === 'juggernaut', myCharacterClass);
+            localPlayerGroup.position.set(0, 5, 0);
+            scene.add(localPlayerGroup);
+
+            // Add camera to player (3rd person) - Locked behind head, zoomed out
+            const cameraPivot = new THREE.Object3D();
+            cameraPivot.position.set(0, 5.75, 0); // Height of the head
+            localPlayerGroup.add(cameraPivot);
+            
+            // Move camera back and slightly up for a great over-shoulder view
+            camera.position.set(0, 2, 10); 
+            camera.lookAt(0, 1, 0); // Look slightly downwards towards the back of the head
+            cameraPivot.add(camera);
+
+            // Controls Setup
+            setupControls();
+
+            // Spawn existing remote players that joined during lobby phase
+            for (const [id, data] of Object.entries(playersData)) {
+                if (id !== userId) {
+                    updateRemotePlayer(id, data);
+                }
+            }
+
+            // Start Loop
+            animate();
+        }
+
+        function buildGym() {
+            // Floor (Hardwood)
+            const floorGeo = new THREE.PlaneGeometry(150, 150);
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0xd2a679, roughness: 0.8 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Walls (White)
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0xf0f0f0 });
+            const w1 = new THREE.Mesh(new THREE.BoxGeometry(150, 40, 2), wallMat);
+            w1.position.set(0, 20, -75);
+            scene.add(w1);
+            const w2 = new THREE.Mesh(new THREE.BoxGeometry(150, 40, 2), wallMat);
+            w2.position.set(0, 20, 75);
+            scene.add(w2);
+            const w3 = new THREE.Mesh(new THREE.BoxGeometry(2, 40, 150), wallMat);
+            w3.position.set(-75, 20, 0);
+            scene.add(w3);
+            const w4 = new THREE.Mesh(new THREE.BoxGeometry(2, 40, 150), wallMat);
+            w4.position.set(75, 20, 0);
+            scene.add(w4);
+
+            // Basic Bleachers (Steps)
+            const bleacherMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6 });
+            for(let i=0; i<4; i++) {
+                const step = new THREE.Mesh(new THREE.BoxGeometry(100, 2, 4), bleacherMat);
+                step.position.set(0, 1 + i*2, -70 + i*4);
+                step.receiveShadow = true;
+                step.castShadow = true;
+                scene.add(step);
+            }
+        }
+
+        function createCharacter(isJugg, charClass) {
+            const group = new THREE.Group();
+            
+            // Base materials - Determine color based on character class
+            let mainColor = 0x8b5cf6; // Default purple
+            if (charClass === 'Hromobii') mainColor = 0xeab308; // Yellow/Blue
+            else if (charClass === 'Purple Lightning') mainColor = 0x8b5cf6; // Purple
+            else if (charClass === 'Roaring Dolphin') mainColor = 0xf97316; // Orange
+            else if (charClass === 'Power Lifter') mainColor = 0xef4444; // Red
+            else if (charClass === 'Crazy Cajun') mainColor = 0xeab308; // Yellow
+            else if (charClass === 'Untouchable') mainColor = 0x38bdf8; // Light blue
+            else if (charClass === 'Saturn Stretcher') mainColor = 0xe5e7eb; // Grey/White
+            else if (charClass === 'Edgy Maverick') mainColor = 0x374151; // Dark grey
+
+            const skinColor = 0xffe0bd;
+            
+            const mainMat = new THREE.MeshStandardMaterial({ color: mainColor });
+            const skinMat = new THREE.MeshStandardMaterial({ color: skinColor });
+
+            // Torso (Rectangular)
+            const torsoGeo = new THREE.BoxGeometry(2, 3, 1);
+            const torso = new THREE.Mesh(torsoGeo, mainMat);
+            torso.position.y = 3.5;
+            torso.castShadow = true;
+            group.add(torso);
+
+            // Head (Blocky)
+            const headGeo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+            const head = new THREE.Mesh(headGeo, skinMat);
+            head.position.y = 5.75;
+            head.castShadow = true;
+            
+            // Hair (Blocky)
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0x3d2314 }); // Brown hair
+            const hairGeo = new THREE.BoxGeometry(1.6, 0.4, 1.6);
+            const hair = new THREE.Mesh(hairGeo, hairMat);
+            hair.position.y = 0.95; // Resting on top of the head
+            head.add(hair);
+
+            group.add(head);
+
+            // Arms & Legs (Pivoting properly from shoulders/hips)
+            const limbGeo = new THREE.BoxGeometry(0.8, 3, 0.8);
+            
+            // Left Arm
+            const leftArmGroup = new THREE.Group();
+            leftArmGroup.position.set(-1.6, 5.0, 0); // Shoulder pivot point
+            const leftArm = new THREE.Mesh(limbGeo, mainMat);
+            leftArm.position.set(0, -1.5, 0); // Offset mesh so it swings from the top
+            leftArm.castShadow = true;
+            leftArmGroup.add(leftArm);
+            group.add(leftArmGroup);
+            group.leftArm = leftArmGroup; 
+
+            // Right Arm
+            const rightArmGroup = new THREE.Group();
+            rightArmGroup.position.set(1.6, 5.0, 0); // Shoulder pivot point
+            const rightArm = new THREE.Mesh(limbGeo, mainMat);
+            rightArm.position.set(0, -1.5, 0);
+            rightArm.castShadow = true;
+            rightArmGroup.add(rightArm);
+            group.add(rightArmGroup);
+            group.rightArm = rightArmGroup;
+
+            // Left Leg
+            const leftLegGroup = new THREE.Group();
+            leftLegGroup.position.set(-0.6, 3.0, 0); // Hip pivot point
+            const leftLeg = new THREE.Mesh(limbGeo, mainMat);
+            leftLeg.position.set(0, -1.5, 0);
+            leftLeg.castShadow = true;
+            leftLegGroup.add(leftLeg);
+            group.add(leftLegGroup);
+            group.leftLeg = leftLegGroup;
+
+            // Right Leg
+            const rightLegGroup = new THREE.Group();
+            rightLegGroup.position.set(0.6, 3.0, 0); // Hip pivot point
+            const rightLeg = new THREE.Mesh(limbGeo, mainMat);
+            rightLeg.position.set(0, -1.5, 0);
+            rightLeg.castShadow = true;
+            rightLegGroup.add(rightLeg);
+            group.add(rightLegGroup);
+            group.rightLeg = rightLegGroup;
+
+            // Scale Juggernaut
+            if(isJugg) {
+                group.scale.set(1.5, 1.5, 1.5);
+            }
+
+            return group;
+        }
+
+        function triggerAction(slot, duration, cdTime) {
+            currentAction = slot;
+            actionTimer = duration;
+            cooldowns[slot] = cdTime;
+            
+            // UI Cooldown animation
+            const cdEl = document.getElementById(`cd-${slot}`);
+            if(cdEl) {
+                cdEl.style.transition = 'none';
+                cdEl.style.height = '100%';
+                setTimeout(() => {
+                    cdEl.style.transition = `height ${cdTime}s linear`;
+                    cdEl.style.height = '0%';
+                }, 50);
+            }
+        }
+
+        function setupControls() {
+            // Keys Setup
+            document.addEventListener('keydown', (e) => {
+                keys[e.key.toLowerCase()] = true;
+                
+                // M1 Punch (E Key)
+                if(e.key.toLowerCase() === 'e' && cooldowns.m1 <= 0 && !currentAction) {
+                    triggerAction('m1', 0.25, 0.5); // 0.25s punch animation, 0.5s cooldown
+                    // Damage/Hitbox logic will be fired here later
+                }
+                
+                // Dash (Q)
+                if(e.key.toLowerCase() === 'q' && cooldowns.q <= 0 && !currentAction) {
+                    
+                    // Determine thrust direction based on movement or default forward
+                    let dashDir = new THREE.Vector3();
+                    if(keys['w']) dashDir.z -= 1;
+                    if(keys['s']) dashDir.z += 1;
+                    if(keys['a']) dashDir.x -= 1;
+                    if(keys['d']) dashDir.x += 1;
+                    
+                    if(dashDir.lengthSq() === 0) {
+                        dashDir.z -= 1; // Default directly forward if standing still
+                    }
+                    
+                    dashDir.normalize();
+                    dashDir.applyAxisAngle(new THREE.Vector3(0,1,0), localPlayerGroup.rotation.y);
+                    
+                    dashVelocity.copy(dashDir).multiplyScalar(dashSpeed);
+                    isDashing = true;
+                    
+                    triggerAction('q', 0.2, 5.0); // 0.2s dash duration, 5s cooldown
+                    setTimeout(() => { isDashing = false; }, 200);
+                }
+
+                // Skills (1, 2, 3, 4)
+                if(e.key === '1' && cooldowns['1'] <= 0 && !currentAction) triggerAction('1', 0.8, 10);
+                if(e.key === '2' && cooldowns['2'] <= 0 && !currentAction) triggerAction('2', 1.0, 15);
+                if(e.key === '3' && cooldowns['3'] <= 0 && !currentAction) triggerAction('3', 1.2, 20);
+                if(e.key === '4' && myRole === 'juggernaut' && cooldowns['4'] <= 0 && !currentAction) {
+                    triggerAction('4', 1.5, 25);
+                }
+                
+                // Jump (Space)
+                if(e.code === 'Space' && localPlayerGroup.position.y <= (myRole === 'juggernaut' ? 7.5 : 5.0) + 0.1) {
+                    velocity.y = 15; // Jump force
+                }
+            });
+
+            document.addEventListener('keyup', (e) => {
+                keys[e.key.toLowerCase()] = false;
+            });
+
+            // Mouse Look (Yaw only for simple 3rd person)
+            document.addEventListener('mousemove', (e) => {
+                if (document.pointerLockElement === document.body) {
+                    localPlayerGroup.rotation.y -= e.movementX * 0.002;
+                }
+            });
+
+            // Resize handle
+            window.addEventListener('resize', () => {
+                if(camera && renderer) {
+                    camera.aspect = window.innerWidth / window.innerHeight;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(window.innerWidth, window.innerHeight);
+                }
+            });
+        }
+
+        // Multiplayer Model Management
+        function updateRemotePlayer(id, data) {
+            if(!scene) return;
+            if(!remotePlayers[id]) {
+                const isJugg = data.role === 'juggernaut';
+                const mesh = createCharacter(isJugg, data.characterClass);
+                scene.add(mesh);
+                remotePlayers[id] = mesh;
+            }
+            
+            // Basic interpolation could go here. Hard snapping for prototype:
+            remotePlayers[id].position.set(data.x, data.y, data.z);
+            remotePlayers[id].rotation.y = data.rotY;
+        }
+
+        function removeRemotePlayer(id) {
+            if(remotePlayers[id] && scene) {
+                scene.remove(remotePlayers[id]);
+                delete remotePlayers[id];
+            }
+        }
+
+        // Main Loop
+        let lastSyncTime = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            if(!localPlayerGroup) return;
+
+            const dt = clock.getDelta();
+
+            // Cooldowns & Timers logic
+            for (let key in cooldowns) {
+                if (cooldowns[key] > 0) cooldowns[key] -= dt;
+            }
+            if (actionTimer > 0) {
+                actionTimer -= dt;
+                if (actionTimer <= 0) currentAction = null;
+            }
+
+            // Physics / Gravity
+            velocity.y -= 30 * dt; // Gravity
+            localPlayerGroup.position.y += velocity.y * dt;
+            
+            // Floor collision
+            const floorHeight = myRole === 'juggernaut' ? 7.5 : 5.0; // Base Y based on scale
+            if(localPlayerGroup.position.y < floorHeight) {
+                localPlayerGroup.position.y = floorHeight;
+                velocity.y = 0;
+            }
+
+            // Movement relative to facing direction
+            const direction = new THREE.Vector3();
+            if(keys['w']) direction.z -= 1;
+            if(keys['s']) direction.z += 1;
+            if(keys['a']) direction.x -= 1;
+            if(keys['d']) direction.x += 1;
+
+            direction.normalize();
+            direction.applyAxisAngle(new THREE.Vector3(0,1,0), localPlayerGroup.rotation.y);
+
+            // Apply movement or dash
+            if (isDashing) {
+                localPlayerGroup.position.addScaledVector(dashVelocity, dt);
+            } else {
+                localPlayerGroup.position.addScaledVector(direction, playerSpeed * dt);
+            }
+
+            // Wall bounds (Simple AABB)
+            localPlayerGroup.position.x = Math.max(-70, Math.min(70, localPlayerGroup.position.x));
+            localPlayerGroup.position.z = Math.max(-70, Math.min(70, localPlayerGroup.position.z));
+
+            // Animation System (Action Overrides vs Walk Cycle)
+            if (currentAction === 'm1') {
+                // Quick Punch Forward
+                localPlayerGroup.rightArm.rotation.x = -Math.PI / 2;
+                localPlayerGroup.leftArm.rotation.x = 0;
+            } else if (currentAction === '1') {
+                // Skill 1 Animation (Arms straight up)
+                localPlayerGroup.rightArm.rotation.x = -Math.PI;
+                localPlayerGroup.leftArm.rotation.x = -Math.PI;
+            } else if (currentAction === '2') {
+                // Skill 2 Animation (Spin Attack)
+                localPlayerGroup.rotation.y += 20 * dt;
+                localPlayerGroup.rightArm.rotation.x = -Math.PI / 2;
+                localPlayerGroup.leftArm.rotation.x = -Math.PI / 2;
+            } else if (currentAction === '3') {
+                // Skill 3 Animation (Defensive Block / Pose)
+                localPlayerGroup.rightArm.rotation.x = -Math.PI / 4;
+                localPlayerGroup.rightArm.rotation.z = -Math.PI / 4;
+                localPlayerGroup.leftArm.rotation.x = -Math.PI / 4;
+                localPlayerGroup.leftArm.rotation.z = Math.PI / 4;
+            } else if (currentAction === '4' && myRole === 'juggernaut') {
+                // Skill 4 Ultimate Animation (Power Slam Preparation)
+                localPlayerGroup.rightArm.rotation.x = -Math.PI;
+                localPlayerGroup.leftArm.rotation.x = -Math.PI;
+                localPlayerGroup.position.y += Math.sin(Date.now() * 0.01) * 0.1; // Float effect
+            } else if(direction.lengthSq() > 0 && localPlayerGroup.position.y <= floorHeight + 0.1 && !isDashing) {
+                // Basic Walk Animation (Swinging limbs)
+                const time = Date.now() * 0.01;
+                localPlayerGroup.leftArm.rotation.x = Math.sin(time) * 0.5;
+                localPlayerGroup.rightArm.rotation.x = -Math.sin(time) * 0.5;
+                localPlayerGroup.leftLeg.rotation.x = -Math.sin(time) * 0.5;
+                localPlayerGroup.rightLeg.rotation.x = Math.sin(time) * 0.5;
+                
+                // Reset Z rotations from block skill
+                localPlayerGroup.rightArm.rotation.z = 0;
+                localPlayerGroup.leftArm.rotation.z = 0;
+            } else {
+                // Idle Pose
+                localPlayerGroup.leftArm.rotation.x = 0;
+                localPlayerGroup.rightArm.rotation.x = 0;
+                localPlayerGroup.leftLeg.rotation.x = 0;
+                localPlayerGroup.rightLeg.rotation.x = 0;
+                
+                localPlayerGroup.rightArm.rotation.z = 0;
+                localPlayerGroup.leftArm.rotation.z = 0;
+            }
+
+            // Render
+            renderer.render(scene, camera);
+
+            // Sync to Firebase (Throttle to ~10hz)
+            if(Date.now() - lastSyncTime > 100) {
+                syncLocalPlayer();
+                lastSyncTime = Date.now();
+            }
+        }
+
+        // Init flow
+        window.onload = () => {
+            initFirebase();
+        };
+
+    </script>
+</body>
+</html>
